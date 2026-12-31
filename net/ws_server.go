@@ -39,8 +39,7 @@ func (server *WSServer) Start() {
 	}
 	listener, err := net.Listen("tcp", "0.0.0.0:"+server.Port)
 	if err != nil {
-		saviorLog.Print("server start err: %v", err)
-		return
+		panic(err)
 	}
 	server.listener = listener
 	go server.run()
@@ -72,9 +71,10 @@ func (h *wsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	wsConn := NewWSConnection(conn, h.s.connCloseNotifyChan, h.s.Handler, h.s.MessageType)
-	h.s.connections.Store(wsConn.conn.RemoteAddr(), wsConn)
+	wsConn := NewWSConnection(conn, h.s.connCloseNotifyChan, h.s.MessageType)
 	h.s.wgConn.Add(1)
+	h.s.connections.Store(wsConn.conn.RemoteAddr(), wsConn)
+	wsConn.ioWorker.start(wsConn, h.s.Handler)
 	if h.s.Handler.OnConnect != nil {
 		h.s.Handler.OnConnect(wsConn)
 	}

@@ -3,6 +3,7 @@ package net
 import (
 	"github.com/xtaci/kcp-go/v5"
 	"net"
+	"sync/atomic"
 	"time"
 )
 
@@ -10,11 +11,11 @@ type KCPConnection struct {
 	id              any
 	conn            *kcp.UDPSession
 	ioWorker        *worker
-	isConnected     bool
+	isConnected     atomic.Bool
 	closeNotifyChan chan *KCPConnection
 }
 
-func NewKCPConnection(conn *kcp.UDPSession, closeNotifyChan chan *KCPConnection, handler *Handler) *KCPConnection {
+func NewKCPConnection(conn *kcp.UDPSession, closeNotifyChan chan *KCPConnection) *KCPConnection {
 	conn.SetNoDelay(1, 10, 2, 1)
 	conn.SetWindowSize(4096, 4096)
 	conn.SetWriteDelay(false)
@@ -22,8 +23,8 @@ func NewKCPConnection(conn *kcp.UDPSession, closeNotifyChan chan *KCPConnection,
 	kcp := new(KCPConnection)
 	kcp.conn = conn
 	kcp.closeNotifyChan = closeNotifyChan
-	kcp.isConnected = true
-	kcp.ioWorker = newIOWorker(kcp, "kcp", handler)
+	kcp.isConnected.Store(true)
+	kcp.ioWorker = newIOWorker(kcp)
 	return kcp
 }
 
@@ -36,7 +37,7 @@ func (k *KCPConnection) SetId(id any) {
 }
 
 func (k *KCPConnection) IsConnected() bool {
-	return k.isConnected
+	return k.isConnected.Load()
 }
 
 func (k *KCPConnection) GetConv() uint32 {
@@ -44,9 +45,17 @@ func (k *KCPConnection) GetConv() uint32 {
 }
 
 func (k *KCPConnection) Close() {
-	k.isConnected = false
+	if !k.isConnected.CompareAndSwap(true, false) {
+		return
+	}
 	k.conn.Close()
-	k.closeNotifyChan <- k
+	select {
+	case k.ioWorker.sender.sendChan <- nil:
+	default:
+	}
+	if k.closeNotifyChan != nil {
+		k.closeNotifyChan <- k
+	}
 }
 
 func (k *KCPConnection) Read(b []byte) (n int, err error) {
@@ -58,7 +67,7 @@ func (k *KCPConnection) Write(b []byte) (n int, err error) {
 }
 
 func (k *KCPConnection) Send(b []byte) {
-	if k.isConnected {
+	if k.IsConnected() {
 		k.ioWorker.sender.send(b)
 	}
 }

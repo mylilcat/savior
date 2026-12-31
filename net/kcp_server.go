@@ -1,8 +1,6 @@
 package net
 
 import (
-	saviorLog "github.com/mylilcat/savior/log"
-	"github.com/mylilcat/savior/util"
 	"github.com/pkg/errors"
 	"github.com/xtaci/kcp-go/v5"
 	"net"
@@ -26,11 +24,9 @@ func (server *KCPServer) Start() {
 	server.connCloseNotifyChan = make(chan *KCPConnection, 100)
 	listener, err := kcp.ListenWithOptions("0.0.0.0:"+server.Port, nil, 0, 0)
 	if err != nil {
-		saviorLog.Print("server start err: %v", err)
-		return
+		panic(err)
 	}
 	server.listener = listener
-	util.KcpSendPoolInit()
 	go server.run()
 	go server.closedConnWatcher()
 	if server.IdleMonitor != nil {
@@ -60,9 +56,10 @@ func (server *KCPServer) run() {
 			}
 			return
 		}
-		kcpConn := NewKCPConnection(conn, server.connCloseNotifyChan, server.Handler)
-		server.connections.Store(kcpConn.conn.RemoteAddr(), kcpConn)
+		kcpConn := NewKCPConnection(conn, server.connCloseNotifyChan)
 		server.wgConn.Add(1)
+		server.connections.Store(kcpConn.conn.RemoteAddr(), kcpConn)
+		kcpConn.ioWorker.start(kcpConn, server.Handler)
 		if server.Handler.OnConnect != nil {
 			server.Handler.OnConnect(kcpConn)
 		}

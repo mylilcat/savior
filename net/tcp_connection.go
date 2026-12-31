@@ -2,6 +2,7 @@ package net
 
 import (
 	"net"
+	"sync/atomic"
 	"time"
 )
 
@@ -9,16 +10,16 @@ type TCPConnection struct {
 	id              any
 	conn            net.Conn
 	ioWorker        *worker
-	isConnected     bool
+	isConnected     atomic.Bool
 	closeNotifyChan chan *TCPConnection
 }
 
-func NewTCPConnection(conn net.Conn, closeNotifyChan chan *TCPConnection, handler *Handler) *TCPConnection {
+func NewTCPConnection(conn net.Conn, closeNotifyChan chan *TCPConnection) *TCPConnection {
 	tcp := new(TCPConnection)
 	tcp.conn = conn
 	tcp.closeNotifyChan = closeNotifyChan
-	tcp.isConnected = true
-	tcp.ioWorker = newIOWorker(tcp, "tcp", handler)
+	tcp.isConnected.Store(true)
+	tcp.ioWorker = newIOWorker(tcp)
 	return tcp
 }
 
@@ -31,13 +32,21 @@ func (t *TCPConnection) SetId(id any) {
 }
 
 func (t *TCPConnection) IsConnected() bool {
-	return t.isConnected
+	return t.isConnected.Load()
 }
 
 func (t *TCPConnection) Close() {
-	t.isConnected = false
+	if !t.isConnected.CompareAndSwap(true, false) {
+		return
+	}
 	t.conn.Close()
-	t.closeNotifyChan <- t
+	select {
+	case t.ioWorker.sender.sendChan <- nil:
+	default:
+	}
+	if t.closeNotifyChan != nil {
+		t.closeNotifyChan <- t
+	}
 }
 
 func (t *TCPConnection) Read(b []byte) (n int, err error) {
@@ -49,7 +58,7 @@ func (t *TCPConnection) Write(b []byte) (n int, err error) {
 }
 
 func (t *TCPConnection) Send(b []byte) {
-	if t.isConnected {
+	if t.IsConnected() {
 		t.ioWorker.sender.send(b)
 	}
 }

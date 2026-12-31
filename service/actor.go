@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 )
 
 type actor struct {
@@ -29,6 +30,7 @@ type routineWorker struct {
 
 type routinePool struct {
 	workers []*routineWorker
+	index   atomic.Uint32
 }
 
 func (a *actor) poolStart() {
@@ -77,12 +79,19 @@ func (w *routineWorker) run(actor *actor) {
 	}()
 }
 
+func (task *taskInfo) failureContext() string {
+	if task.resultChan != nil {
+		return "sync call, no result will be sent, caller will remain blocked"
+	}
+	return "async call"
+}
+
 func executeTask(actor *actor, task *taskInfo) {
 	defer func() {
 		if r := recover(); r != nil {
 			buf := make([]byte, 1024)
 			n := runtime.Stack(buf, false)
-			saviorLog.Print("executeTask panicked: %v\nStack trace:\n%s", r, buf[:n], "function name:", task.functionName)
+			saviorLog.Print("actor task panicked, function=%q, %s, panic=%v\nStack trace:\n%s", task.functionName, task.failureContext(), r, buf[:n])
 		}
 	}()
 	saviorLog.Print("actor start the task, task function: %v", task.functionName)
@@ -153,26 +162,14 @@ func (w *routineWorker) submit(task *taskInfo) {
 	select {
 	case w.taskChan <- task:
 	default:
-		saviorLog.Print("taskChan full, task dropped,task function name: %v", task.functionName)
+		saviorLog.Print("taskChan full, task dropped, function=%q, capacity=%d, %s", task.functionName, cap(w.taskChan), task.failureContext())
 	}
 }
 
 func (p *routinePool) chooseWorker() *routineWorker {
-	w := p.workers[0]
-	for i, worker := range p.workers {
-		if len(worker.taskChan) == 0 {
-			saviorLog.Print("actor choose worker: %v", i)
-			return worker
-		}
-		if len(worker.taskChan) < len(w.taskChan) {
-			saviorLog.Print("actor current worker channel length: %v", w.taskChan)
-			saviorLog.Print("actor switch worker %v | new worker channel length: %v", i, len(worker.taskChan))
-			saviorLog.Print("actor choose worker: %v", i)
-			w = worker
-		}
-	}
-
-	return w
+	index := (p.index.Add(1) - 1) % uint32(len(p.workers))
+	saviorLog.Print("actor choose worker: %v", index)
+	return p.workers[index]
 }
 
 func (a *actor) run() {

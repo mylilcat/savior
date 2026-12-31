@@ -8,18 +8,21 @@ import (
 )
 
 type IdleMonitor struct {
-	//read idle timeout. 连接读超时
+	// ReadIdle sets the read idle threshold. Zero disables read checks.
+	// ReadIdle 设置读空闲阈值，设为 0 时不检查读空闲。
 	ReadIdle int64
 
-	//write idle timeout. 连接写超时
+	// WriteIdle sets the write idle threshold. Zero disables write checks.
+	// WriteIdle 设置写空闲阈值，设为 0 时不检查写空闲。
 	WriteIdle int64
 
-	//time unit,supports down to milliseconds. 超时时间单位，最小支持到毫秒。
-	//time.Microsecond, time.Millisecond, time.Second, time.Minute, time.Hour
+	// Unit applies to both thresholds. Use time.Microsecond, time.Millisecond, time.Second, time.Minute or time.Hour.
+	// Unit 是两个阈值共用的时间单位，支持微秒、毫秒、秒、分钟和小时。
 	Unit time.Duration
 }
 
-// connection idle checking. 连接空闲检测方法
+// idleMonitoring checks connections at the shorter of the enabled idle thresholds.
+// idleMonitoring 取已启用的空闲阈值中的较小值作为检查周期。
 func (i *IdleMonitor) idleMonitoring(connections *sync.Map, onIdle func(connection Connection)) {
 	if i == nil {
 		return
@@ -28,10 +31,16 @@ func (i *IdleMonitor) idleMonitoring(connections *sync.Map, onIdle func(connecti
 		return
 	}
 	var period int64
-	if i.ReadIdle >= i.WriteIdle {
-		period = i.ReadIdle
-	} else {
+	switch {
+	case i.ReadIdle <= 0:
 		period = i.WriteIdle
+	case i.WriteIdle <= 0:
+		period = i.ReadIdle
+	default:
+		period = min(i.ReadIdle, i.WriteIdle)
+	}
+	if period <= 0 {
+		return
 	}
 
 	idleTimer := timer.NewTimer(period, i.Unit, 1)

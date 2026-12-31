@@ -1,7 +1,6 @@
 package net
 
 import (
-	saviorLog "github.com/mylilcat/savior/log"
 	"github.com/pkg/errors"
 	"net"
 	"sync"
@@ -24,8 +23,7 @@ func (server *TCPServer) Start() {
 	server.connCloseNotifyChan = make(chan *TCPConnection, 100)
 	listener, err := net.Listen("tcp", "0.0.0.0:"+server.Port)
 	if err != nil {
-		saviorLog.Print("server start err: %v", err)
-		return
+		panic(err)
 	}
 	server.listener = listener
 	go server.run()
@@ -57,9 +55,10 @@ func (server *TCPServer) run() {
 			}
 			return
 		}
-		tcpConn := NewTCPConnection(conn, server.connCloseNotifyChan, server.Handler)
-		server.connections.Store(tcpConn.conn.RemoteAddr(), tcpConn)
+		tcpConn := NewTCPConnection(conn, server.connCloseNotifyChan)
 		server.wgConn.Add(1)
+		server.connections.Store(tcpConn.conn.RemoteAddr(), tcpConn)
+		tcpConn.ioWorker.start(tcpConn, server.Handler)
 		if server.Handler.OnConnect != nil {
 			server.Handler.OnConnect(tcpConn)
 		}
